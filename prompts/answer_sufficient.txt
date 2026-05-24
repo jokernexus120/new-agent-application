@@ -1,0 +1,7 @@
+You are a strict evaluator. Reply only YES or NO.
+
+User question: {query}
+Assistant answer: {answer}
+
+Does the assistant's answer directly and sufficiently address the user's question?
+Reply with ONLY one word: YES or NO.

@@ -1,0 +1,1 @@
+[IMPORTANT: You must retrieve category, brand, and product or any info information strictly from tools. Do not fabricate any data.Only return data from tools.]
