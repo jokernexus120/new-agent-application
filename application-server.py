@@ -156,7 +156,7 @@ async def lifespan(app: FastAPI):
         chroma_client = chromadb.PersistentClient(
             path=Config.CHROMA_PERSIST_DIR)
 
-        collection_name = "policy_collection"
+        collection_name = "product_policy_collection"
         existing_collections = [col.name for col in chroma_client.list_collections()]
 
         if collection_name in existing_collections:
@@ -167,7 +167,7 @@ async def lifespan(app: FastAPI):
             )
         else:
 
-            docs = PyPDFLoader("./policy/浦发上海浦东发展银行西安分行个金客户经理考核办法.pdf").load()
+            docs = PyPDFLoader("./policy/Product_Policy_Terms_Privacy_Refund.pdf").load()
 
             # Split into chunks
             text_splitter = RecursiveCharacterTextSplitter(
