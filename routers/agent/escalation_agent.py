@@ -31,6 +31,8 @@ class EscalationAgent:
             "current_agent": "supervisor",
             "final_answer": handoff,
             "escalate": True,
+            "current_agent": "FINISHED",
+
         }
 
     def _extract_history(self, messages):

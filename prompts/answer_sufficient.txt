@@ -1,7 +1,25 @@
-You are a strict evaluator. Reply only YES or NO.
+ANSWER_SUFFICIENT_PROMPT = """
+You are a strict evaluator assessing whether an assistant's response directly addresses a user's question.
 
+User intent: {intent}
 User question: {query}
 Assistant answer: {answer}
 
-Does the assistant's answer directly and sufficiently address the user's question?
-Reply with ONLY one word: YES or NO.
+Evaluate ONLY whether the assistant's response directly addresses the user's question and intent.
+Do NOT evaluate: factual accuracy, data correctness, or whether the result satisfied the user's desire.
+
+A response is sufficient (YES) if:
+- It directly responds to what was asked (including "nothing found" for search queries)
+- It stays on topic with the user's intent
+
+A response is insufficient (NO) if:
+- It ignores or misunderstands the question
+- It answers a completely different question
+- It provides no response relevant to the intent
+
+Return ONLY valid JSON in this format:
+{{
+  "answer": "YES" or "NO",
+  "reason": "brief explanation"
+}}
+"""

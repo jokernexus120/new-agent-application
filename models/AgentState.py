@@ -1,6 +1,7 @@
-from typing import Annotated, List, Dict, Any, Literal
+from typing import Annotated, List, Dict, Any, Literal, Optional
 from typing_extensions import TypedDict
 from langgraph.graph.message import add_messages
+from models.schemas import ExecutionPlan   # NEW
 
 
 class AgentState(TypedDict):
@@ -26,3 +27,4 @@ class AgentState(TypedDict):
     escalate: bool
     escalation_reason: str
     execute_count: int
+    execution_plan: Optional[dict]

@@ -1,5 +1,6 @@
 from langgraph.prebuilt import create_react_agent
 from models.AgentState import AgentState
+from models.schemas import ExecutionPlan
 from tools.api_tools import get_brands_by_category
 from tools.api_tools import get_all_categories
 from tools.api_tools import search_products
@@ -22,17 +23,37 @@ class ProductAgent:
         )
 
     async def __call__(self, state: AgentState) -> AgentState:
+
+        # Increment execute_count on the current subtask before returning
+        plan_data = state.get("execution_plan")
+        plan = None
+        current_task = None
+        if plan_data:
+            plan = ExecutionPlan(**plan_data) if isinstance(plan_data, dict) else plan_data
+            if not plan.is_done and plan.current_task:
+                plan.current_task.execute_count += 1  # ← count the failed attempt
+                current_task = plan.current_task
+            state = {**state, "execution_plan": plan.model_dump()}
+
+
+
         recent_messages = get_recent_context(state["messages"], max_messages=10)
 
-        # Inject suffix into the last HumanMessage
+        # ── Replace last HumanMessage with subtask description ────────
         injected_messages = []
-        for i, msg in enumerate(recent_messages):
-            if i == len(recent_messages) - 1 and isinstance(msg, HumanMessage):
-                injected_messages.append(
-                    HumanMessage(content=msg.content + TOOL_GROUNDING_SUFFIX)
+        last_human_replaced = False
+        for msg in reversed(recent_messages):
+            if not last_human_replaced and isinstance(msg, HumanMessage):
+                # Use subtask description if available, else fall back to original
+                task_input = (
+                    current_task.description
+                    if current_task and current_task.description
+                    else msg.content
                 )
+                injected_messages.insert(0, HumanMessage(content=task_input + TOOL_GROUNDING_SUFFIX))
+                last_human_replaced = True
             else:
-                injected_messages.append(msg)
+                injected_messages.insert(0, msg)
 
         result = await self.agent.ainvoke({"messages": injected_messages})
 
@@ -45,6 +66,7 @@ class ProductAgent:
         )
 
         if not tool_calls_made:
+
             # Agent responded without calling any tool — reject it
             return {
                 **state,
