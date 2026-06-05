@@ -4,19 +4,34 @@ Analyse the user message and return ONLY a JSON object matching this schema:
 
 {
   "intent": "<primary intent>",
-  "sub_intents": ["<intent1>", "<intent2>", ...],   // ALL intents detected, in logical execution order
-  "intent_descriptions": ["<what the user wants for intent1>", ...],  // one description per sub_intent
-  "emotion_label": "...",
+  "sub_intents": ["<intent1>", "<intent2>", ...],
+  "intent_descriptions": ["<what the user wants for intent1>", ...],
+  "emotion_label": "<emotion>",
   "emotion_score": 0.0,
   "escalate": false,
   "escalation_reason": "",
   "extracted_params": {}
 }
 
-Valid intent values: product_recommendation | policy_consult | order_query | human_escalate | common_talk
+Valid intent values (use exactly as written):
+  product_recommendation | policy_consult | order_query | human_escalate | common_talk
+
+Valid emotion_label values (use exactly as written, no synonyms):
+  neutral | happy | confused | frustrated | angry | urgent
+
+  Mapping guide — pick the closest:
+  - angry     → rage, anger, furious, hostile, outraged
+  - frustrated → annoyed, dissatisfied, disappointed, sad, upset
+  - confused   → lost, unsure, unclear, puzzled
+  - urgent     → emergency, time-sensitive, ASAP, critical
+  - happy      → satisfied, excited, pleased, grateful
+  - neutral    → factual, calm, no strong emotion
 
 Rules:
 - sub_intents must contain at least one element (always include the primary intent).
 - List sub_intents in the order they should be answered (e.g. order status before return policy).
 - intent_descriptions must be the same length as sub_intents.
-- escalate = true only when the user explicitly demands a human agent.
+- emotion_label MUST be one of the six values above — never output "anger", "rage", "joy", etc.
+- emotion_score is a float between 0.0 and 1.0.
+- escalate = true only when the user explicitly demands a human agent OR emotion_label is "frustrated" or "angry" or "urgent".
+- escalate = false for neutral, happy, confused.
