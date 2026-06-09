@@ -12,7 +12,8 @@ class AgentState(TypedDict):
     thread_id: str
 
     # Routing decisions
-    current_agent: Literal["supervisor", "product", "policy", "order", "escalation", "FINISHED"]
+    current_agent: Literal["supervisor", "product", "policy", "order", "escalation", "common", "FINISHED"]
+
     intent: str
     emotion_label: str
     emotion_score: float

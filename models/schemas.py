@@ -127,3 +127,65 @@ class ExecutionPlan(BaseModel):
 
         # move forward ONCE
         self.current_index += 1
+
+
+
+
+
+
+
+
+
+
+
+
+
+# ── Add to bottom of models/schemas.py ────────────────────────────────────
+from typing import Literal
+
+class SSEEvent(BaseModel):
+    event: Literal["token", "metadata", "escalate", "error", "done"]
+    data: dict
+
+def token_event(delta: str) -> SSEEvent:
+    return SSEEvent(event="token", data={"delta": delta})
+
+def metadata_event(intent: str, emotion_label: str, emotion_score: float) -> SSEEvent:
+    return SSEEvent(event="metadata", data={
+        "intent": intent,
+        "emotion_label": emotion_label,
+        "emotion_score": emotion_score,
+    })
+
+def escalate_event(reason: str, answer: str) -> SSEEvent:
+    return SSEEvent(event="escalate", data={
+        "escalated": True,
+        "reason": reason,
+        "answer": answer,
+    })
+
+def done_event(
+    answer: str,
+    session_id: str,
+    username: str,
+    intent: str,
+    emotion_label: str,
+    emotion_score: float,
+    escalated: bool,
+    is_show: bool = True,
+    is_sync: bool = True,
+) -> SSEEvent:
+    return SSEEvent(event="done", data={
+        "answer": answer,
+        "session_id": session_id,
+        "username": username,
+        "intent": intent,
+        "emotion_label": emotion_label,
+        "emotion_score": emotion_score,
+        "escalated": escalated,
+        "is_show": is_show,
+        "is_sync": is_sync,
+    })
+
+def error_event(message: str) -> SSEEvent:
+    return SSEEvent(event="error", data={"message": message})

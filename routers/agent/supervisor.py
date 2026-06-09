@@ -288,7 +288,10 @@ class SupervisorAgent:
     async def _answer_is_sufficient(self,intent: str, query: str, answer: str) -> bool:
         prompt = ANSWER_SUFFICIENT_PROMPT.format(query=query,intent = intent,  answer=answer)
         try:
-            resp = await self.llm.ainvoke([{"role": "user", "content": prompt}])
+            resp = await self.llm.ainvoke(
+                [{"role": "user", "content": prompt}],
+                config={"run_name": "answer_sufficient"}
+            )
             data = json.loads(resp.content)
 
             print("Reason:", data.get("reason"))  # <-- this is what you want
@@ -308,9 +311,12 @@ Response: "{answer}"
 
 Reply with only YES or NO."""
         try:
-            resp = await self.llm.ainvoke([
-                {"role": "user", "content": prompt.format(answer=answer)}
-            ])
+            # ▼▼▼ CHANGED: added config={"run_name": "_answer_implies_human_wait"} ▼▼▼
+            resp = await self.llm.ainvoke(
+                [{"role": "user", "content": prompt.format(answer=answer)}],
+                config={"run_name": "_answer_implies_human_wait"}
+            )
+            # ▲▲▲ END CHANGE ▲▲▲
             return "YES" in resp.content.strip().upper()
         except Exception:
             return False

@@ -1,7 +1,9 @@
 import sys
 import asyncio
 import logging
-import time
+import json
+from fastapi.responses import StreamingResponse
+from utils.stream_runner import run_agent_streaming
 from contextlib import asynccontextmanager
 from typing import Dict, Any, Optional, List
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
@@ -479,6 +481,62 @@ def serialize_state(state):
         else:
             result[key] = value
     return result
+
+
+
+
+
+
+
+
+
+
+# ── New streaming endpoint ─────────────────────────────────────────────────
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest):
+    """
+    SSE streaming endpoint.
+    Java calls this with WebClient and reads the event stream.
+
+    Each line is:   data: {"event": "token", "data": {"delta": "Hello"}}\n\n
+    Final lines:    data: {"event": "done",  "data": {"answer": "...", "session_id": "..."}}\n\n
+    """
+    sm: RedisSessionManager = app.state.session_manager
+
+    # Session check — same logic as /chat
+    session_id = request.session_id
+
+    async def event_generator():
+        token_tracker = TokenCostCallback()
+        try:
+            async for sse_event in run_agent_streaming(
+                agent_graph=app.state.agent_graph,
+                username=request.username,
+                session_id=session_id,
+                message=request.message,
+                token_tracker=token_tracker,
+            ):
+                # SSE wire format: "data: <json>\n\n"
+                payload = json.dumps(sse_event.model_dump(), ensure_ascii=False)
+                yield f"data: {payload}\n\n"
+
+        except Exception as e:
+            logger.error(f"SSE generator error: {e}", exc_info=True)
+            err = json.dumps({"event": "error", "data": {"message": str(e)}})
+            yield f"data: {err}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",   # disables Nginx buffering — critical
+            "Connection": "keep-alive",
+        },
+    )
+
+
+
 
 
 # ── Startup ────────────────────────────────────────────────────────────────

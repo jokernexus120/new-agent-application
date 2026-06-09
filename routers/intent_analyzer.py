@@ -22,8 +22,10 @@ class IntentAnalyzer:
             {"role": "user", "content": user_input},
         ]
         try:
-            result: IntentResult = await self._structured_llm.ainvoke(messages)
-
+            result: IntentResult = await self._structured_llm.ainvoke(
+                messages,
+                config={"run_name": "IntentAnalyzer"}  # ← only change
+            )
             # Normalise: if sub_intents is empty, seed it from primary intent
             if not result.sub_intents:
                 result.sub_intents = [result.intent]
