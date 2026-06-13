@@ -1,6 +1,7 @@
 import sys
 import asyncio
 import logging
+import time
 import json
 from fastapi.responses import StreamingResponse
 from utils.stream_runner import run_agent_streaming
@@ -506,8 +507,14 @@ async def chat_stream(request: ChatRequest):
     # Session check — same logic as /chat
     session_id = request.session_id
 
+    # Session check — same logic as /chat
+    user_message = request.message
+
     async def event_generator():
         token_tracker = TokenCostCallback()
+
+        # Record start time
+        start_time = time.perf_counter()
         try:
             async for sse_event in run_agent_streaming(
                 agent_graph=app.state.agent_graph,
@@ -519,6 +526,15 @@ async def chat_stream(request: ChatRequest):
                 # SSE wire format: "data: <json>\n\n"
                 payload = json.dumps(sse_event.model_dump(), ensure_ascii=False)
                 yield f"data: {payload}\n\n"
+
+            duration = time.perf_counter() - start_time
+            # Log cost summary
+            summary = token_tracker.get_summary()
+            duration_seconds = round(duration, 1)
+            logger.info(
+                f"Chat cost summary for user={request.username} | user_input={request.message} | duration_seconds={duration_seconds} | summary={summary}",
+                extra={"username": request.username, "session_id": session_id}
+            )
 
         except Exception as e:
             logger.error(f"SSE generator error: {e}", exc_info=True)

@@ -8,6 +8,11 @@ from utils.prompt_loader import load_prompt
 from langchain_openai import ChatOpenAI
 from utils.message_utils import get_recent_context
 from langchain_core.messages import HumanMessage, AIMessage
+import os
+from dotenv import load_dotenv
+load_dotenv()
+
+ALIYUN_CHAT_MODEL    = os.getenv("ALIYUN_CHAT_MODEL")
 
 PRODUCT_PROMPT = load_prompt("product")
 TOOL_GROUNDING_SUFFIX = load_prompt("tool_grounding_suffix")
@@ -37,7 +42,7 @@ class ProductAgent:
 
 
 
-        recent_messages = get_recent_context(state["messages"], max_messages=10)
+        recent_messages = get_recent_context(state["messages"], max_tokens=200, model_name= ALIYUN_CHAT_MODEL)
 
         # ── Replace last HumanMessage with subtask description ────────
         injected_messages = []

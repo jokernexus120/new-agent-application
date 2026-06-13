@@ -6,7 +6,11 @@ from utils.prompt_loader import load_prompt
 from langchain_openai import ChatOpenAI
 from utils.message_utils import get_recent_context
 from models.schemas import ExecutionPlan
+import os
+from dotenv import load_dotenv
+load_dotenv()
 
+ALIYUN_CHAT_MODEL    = os.getenv("ALIYUN_CHAT_MODEL")
 COMMON_TALK_PROMPT = load_prompt("common_talk")
 
 
@@ -31,7 +35,7 @@ class CommonAgent:
                 current_task.execute_count += 1
             state = {**state, "execution_plan": plan.model_dump()}
 
-        recent_messages = get_recent_context(state["messages"], max_messages=10)
+        recent_messages = get_recent_context(state["messages"], max_tokens=200, model_name= ALIYUN_CHAT_MODEL)
 
         # ── Replace last HumanMessage with subtask description ────────
         injected_messages = []

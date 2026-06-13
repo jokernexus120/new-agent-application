@@ -16,11 +16,20 @@ class IntentAnalyzer:
         )
 
     async def analyze(self, user_input: str, history: List[Dict[str, Any]]) -> IntentResult:
+
+        # 获取最近2个用户消息（只保留user角色，保持顺序）
+        recent_user_messages = [
+            msg for msg in history
+            if msg.get("role") == "user"
+        ][-2:]  # 最后2个用户消息
+
+        # 构建消息列表
         messages = [
             {"role": "system", "content": INTENT_SYSTEM_PROMPT},
-            *history[-10:],
+            *recent_user_messages,  # 展开用户消息
             {"role": "user", "content": user_input},
         ]
+
         try:
             result: IntentResult = await self._structured_llm.ainvoke(
                 messages,

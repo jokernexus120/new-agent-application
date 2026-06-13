@@ -6,6 +6,11 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langchain_openai import ChatOpenAI
 from models.schemas import ExecutionPlan
 from utils.message_utils import get_recent_context
+import os
+from dotenv import load_dotenv
+load_dotenv()
+
+ALIYUN_CHAT_MODEL    = os.getenv("ALIYUN_CHAT_MODEL")
 ORDER_PROMPT = load_prompt("order")
 
 
@@ -32,7 +37,7 @@ class OrderAgent:
                 current_task.execute_count += 1
             state = {**state, "execution_plan": plan.model_dump()}
 
-        recent_messages = get_recent_context(state["messages"], max_messages=10)
+        recent_messages = get_recent_context(state["messages"], max_tokens=200, model_name= ALIYUN_CHAT_MODEL)
 
         # ── Replace last HumanMessage with subtask description ────────
         injected_messages = []
