@@ -1,10 +1,8 @@
 import sys
 import asyncio
 import logging
-import time
 import json
 from fastapi.responses import StreamingResponse
-from utils.stream_runner import run_agent_streaming
 from contextlib import asynccontextmanager
 from typing import Dict, Any, Optional, List
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
@@ -12,6 +10,8 @@ from fastapi import BackgroundTasks
 import aiomysql
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from psycopg_pool import AsyncConnectionPool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres import AsyncPostgresStore
@@ -20,6 +20,7 @@ from langchain_openai import ChatOpenAI
 from routers.agent import create_customer_service_graph
 from config.config import Config
 from models.schemas import AgentResponse, ChatRequest, HumanSessionClosedRequest
+from harness import init_tool_harness, ToolStatus, AgentHarness, set_service_info
 from routers.agent.human_history_sync import HumanHistorySync
 from routers.intent_analyzer import IntentAnalyzer
 import chromadb
@@ -34,10 +35,8 @@ from tools.api_tools import call_brands_api
 from tools.api_tools import call_categories_api
 from utils.logger import TraceIdMiddleware
 
-from utils.token_tracker import TokenCostCallback
-
-import json
 from langchain_core.messages import BaseMessage
+
 import os
 from dotenv import load_dotenv
 load_dotenv()
@@ -88,6 +87,17 @@ def trimmed_messages_hook(state):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
+        # Tool harness (must be initialized before any tool call)
+        tool_harness = init_tool_harness(default_timeout=3.0)
+        tool_harness.register("product", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("brands", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("categories", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("order", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("policy", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("human_escalation", failure_threshold=3, recovery_timeout=60.0)
+        set_service_info(version="1.0.0")
+        logger.info("Tool harness initialized")
+
         # Redis
         app.state.session_manager = RedisSessionManager(
             Config.REDIS_HOST, Config.REDIS_PORT, Config.REDIS_DB, Config.SESSION_TIMEOUT
@@ -113,8 +123,8 @@ async def lifespan(app: FastAPI):
             api_key=AliYunKey,
             model=ALIYUN_CHAT_MODEL,
             temperature=0,
-            timeout=30,
-            max_retries=2,
+            timeout=10,
+            max_retries=1,
         )
         # LLM
         llm_extraction = ChatOpenAI(
@@ -122,8 +132,8 @@ async def lifespan(app: FastAPI):
             api_key=AliYunKey,
             model=ALIYUN_CHAT_MODEL,
             temperature=0,
-            timeout=30,
-            max_retries=2,
+            timeout=10,
+            max_retries=1,
         )
         # LLM
         llm_common = ChatOpenAI(
@@ -131,8 +141,8 @@ async def lifespan(app: FastAPI):
             api_key=AliYunKey,
             model=ALIYUN_CHAT_MODEL,
             temperature=0,
-            timeout=30,
-            max_retries=2,
+            timeout=10,
+            max_retries=1,
         )
         # A faster/cheaper model for intent analysis (can be same model)
         llm_intent = ChatOpenAI(
@@ -140,7 +150,7 @@ async def lifespan(app: FastAPI):
             api_key=AliYunKey,
             model=ALIYUN_CHAT_MODEL,
             temperature=0,
-            timeout=15,
+            timeout=10,
             max_retries=1,
         )
         logger.info("LLM models initialized")
@@ -208,6 +218,12 @@ async def lifespan(app: FastAPI):
             app.state.agent_graph = create_customer_service_graph(llm_chat, llm_intent, app.state.checkpointer,
                                                                   app.state.policy_retriever, app.state.session_manager)
 
+            # Agent harness wraps the graph with timeout, guardrails and fallback
+            app.state.agent_harness = AgentHarness(
+                app.state.agent_graph,
+                config={"total_timeout": Config.AGENT_TOTAL_TIMEOUT},
+            )
+            logger.info("Agent harness initialized")
 
             app.state.history_sync = HumanHistorySync(app.state.checkpointer,llm_extraction, app.state.agent_graph)
             logger.info("Routing orchestrator initialized — service ready")
@@ -341,90 +357,12 @@ async def chat(request: ChatRequest):
     Request body:
       { "username": "u123", "session_id": "optional-uuid", "message": "I want a laptop under $1000" }
 
-    Flow:
-      1. Resolve / create session
-      2. Load conversation history
-      3. Analyze intent + emotion
-      4. Route to the right Java API tool (or escalate)
-      5. Agent composes final response
-      6. Persist session state
+    The AgentHarness handles timeout, guardrails, fallback, and metrics.
     """
-    sm: RedisSessionManager = app.state.session_manager
-
-    # ── 1. Session resolution ──────────────────────────────────────────
-    session_id = request.session_id
-
-    # thread_id drives LangGraph's checkpointer — one thread per session
-    thread_id = f"{request.username}:{session_id}"
-    # Create a fresh callback for this request
-    token_tracker = TokenCostCallback()
-
-
-
-    # ── 2. Load history from PostgreSQL checkpointer ──────────────────
-
-
-    try:
-        # Initialize state
-        initial_state = {
-            "messages": [HumanMessage(content=request.message)],
-            "username": request.username,
-            "session_id": session_id,
-            "thread_id": thread_id,
-            "current_agent": "supervisor",
-            "tool_results": {},
-            "escalate": False,
-            "execute_count": 0
-        }
-
-        config = {"configurable": {"thread_id": thread_id},
-                  "callbacks": [token_tracker]}
-
-        # Run the graph
-        final_state = await app.state.agent_graph.ainvoke(initial_state, config=config)
-        # Log cost summary
-        summary = token_tracker.get_summary()
-        logger.info(
-            f"Chat cost summary for user={request.username}: {summary}",
-            extra={"username": request.username, "session_id": session_id, "intent": final_state["intent"]}
-        )
-        # Print to console
-        print("=" * 80)
-        print("FINAL_STATE:")
-        print(json.dumps(serialize_state(final_state), indent=2, ensure_ascii=False))
-        print("=" * 80)
-
-        logger.info("Processing chat request", extra={
-            "username": request.username,
-            "session_id": session_id,
-            "intent": final_state["intent"]
-        })
-
-        last_msg = final_state["messages"][-1]
-        if isinstance(last_msg, dict):
-            last_content = last_msg["content"]
-        else:
-            last_content = last_msg.content
-
-        answer = final_state.get("final_answer") or last_content
-
-        return AgentResponse(
-            session_id=session_id,
-            username=request.username,
-            intent=final_state["intent"],
-      emotion_label=final_state.get("emotion_label", "neutral"),
-      emotion_score=final_state.get("emotion_score", 0.0),
-      escalated=final_state.get("escalate", False),
-      answer=answer,
-      is_show=True,
-      is_sync=True,
-
-            # ... other fields
-        )
-
-    except Exception as e:
-        logger.error(f"Chat error for user={request.username}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Agent error: {str(e)}")
+    result = await app.state.agent_harness.run(request)
+    if result.success:
+        return result.response
+    return AgentHarness.to_error_response(request, result)
 
 
 
@@ -436,15 +374,19 @@ async def chat(request: ChatRequest):
 # API接口:获取指定用户当前会话的状态数据
 @app.get("/agent/health")
 async def get_health():
-
-    result = await call_order_api({"order_number": "ORD-20260401-0001", "order_status": "CREATED"})
-
-    result1 = await call_brands_api({"category": "Electronics"})
-
-    result2 = await call_categories_api({})
-
-
-    return {"status": "health"}
+    results = {
+        "order": await call_order_api({"order_number": "ORD-20260401-0001", "order_status": "CREATED"}),
+        "brands": await call_brands_api({"category": "Electronics"}),
+        "categories": await call_categories_api({}),
+    }
+    unhealthy = {
+        name: result.error
+        for name, result in results.items()
+        if result.status not in (ToolStatus.SUCCESS, ToolStatus.EMPTY)
+    }
+    if unhealthy:
+        raise HTTPException(status_code=503, detail={"status": "unhealthy", "failures": unhealthy})
+    return {"status": "healthy", "services": {name: result.status for name, result in results.items()}}
 
 
 
@@ -501,45 +443,13 @@ async def chat_stream(request: ChatRequest):
 
     Each line is:   data: {"event": "token", "data": {"delta": "Hello"}}\n\n
     Final lines:    data: {"event": "done",  "data": {"answer": "...", "session_id": "..."}}\n\n
+
+    Runtime policy (timeout / errors) is handled by AgentHarness.
     """
-    sm: RedisSessionManager = app.state.session_manager
-
-    # Session check — same logic as /chat
-    session_id = request.session_id
-
-    # Session check — same logic as /chat
-    user_message = request.message
-
     async def event_generator():
-        token_tracker = TokenCostCallback()
-
-        # Record start time
-        start_time = time.perf_counter()
-        try:
-            async for sse_event in run_agent_streaming(
-                agent_graph=app.state.agent_graph,
-                username=request.username,
-                session_id=session_id,
-                message=request.message,
-                token_tracker=token_tracker,
-            ):
-                # SSE wire format: "data: <json>\n\n"
-                payload = json.dumps(sse_event.model_dump(), ensure_ascii=False)
-                yield f"data: {payload}\n\n"
-
-            duration = time.perf_counter() - start_time
-            # Log cost summary
-            summary = token_tracker.get_summary()
-            duration_seconds = round(duration, 1)
-            logger.info(
-                f"Chat cost summary for user={request.username} | user_input={request.message} | duration_seconds={duration_seconds} | summary={summary}",
-                extra={"username": request.username, "session_id": session_id}
-            )
-
-        except Exception as e:
-            logger.error(f"SSE generator error: {e}", exc_info=True)
-            err = json.dumps({"event": "error", "data": {"message": str(e)}})
-            yield f"data: {err}\n\n"
+        async for sse_event in app.state.agent_harness.run_stream(request):
+            payload = json.dumps(sse_event.model_dump(), ensure_ascii=False)
+            yield f"data: {payload}\n\n"
 
     return StreamingResponse(
         event_generator(),
@@ -549,6 +459,19 @@ async def chat_stream(request: ChatRequest):
             "X-Accel-Buffering": "no",   # disables Nginx buffering — critical
             "Connection": "keep-alive",
         },
+    )
+
+
+
+
+
+# ── Metrics endpoint for Prometheus ─────────────────────────────────────────
+@app.get("/metrics")
+async def metrics():
+    """Expose Prometheus metrics."""
+    return Response(
+        content=generate_latest(),
+        media_type=CONTENT_TYPE_LATEST,
     )
 
 

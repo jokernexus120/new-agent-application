@@ -1,8 +1,6 @@
-from pydantic import BaseModel, Field
+
 from typing import Optional, Dict, Any, List, Literal
-from typing import List
-from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List, Literal
+from pydantic import BaseModel, Field, model_validator, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -22,6 +20,8 @@ class AgentResponse(BaseModel):
     is_show: bool
     is_sync: bool
 
+from pydantic import model_validator
+
 class IntentResult(BaseModel):
     intent: Literal[
         "product_recommendation",
@@ -35,7 +35,6 @@ class IntentResult(BaseModel):
     escalate: bool = False
     escalation_reason: str = ""
     extracted_params: Dict[str, Any] = Field(default_factory=dict)
-    # NEW: all detected intents in execution order
     sub_intents: List[Literal[
         "product_recommendation",
         "policy_consult",
@@ -43,10 +42,16 @@ class IntentResult(BaseModel):
         "human_escalate",
         "common_talk",
     ]] = Field(default_factory=list)
-    # NEW: per-intent descriptions for the planner
     intent_descriptions: List[str] = Field(default_factory=list)
 
-
+    @model_validator(mode="after")
+    def fix_descriptions_length(self) -> "IntentResult":
+        n = len(self.sub_intents)
+        if len(self.intent_descriptions) < n:
+            self.intent_descriptions += [""] * (n - len(self.intent_descriptions))
+        else:
+            self.intent_descriptions = self.intent_descriptions[:n]
+        return self
 
 
 

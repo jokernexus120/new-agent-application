@@ -32,6 +32,9 @@ class Config:
     HOST = "0.0.0.0"
     PORT = 8001
 
+    # Agent runtime timeout (seconds)
+    AGENT_TOTAL_TIMEOUT = float(os.getenv("AGENT_TOTAL_TIMEOUT", "15.0"))
+
     MYSQL_HOST = "localhost"
     MYSQL_PORT = 3306
     MYSQL_USER = "root"

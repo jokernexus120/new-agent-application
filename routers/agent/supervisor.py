@@ -103,7 +103,7 @@ class SupervisorAgent:
             current_task = plan.current_task  # capture before advance()
 
             # ── Guard: skip if execute_count already hit the limit ────────
-            MAX_EXECUTE = 1
+            MAX_EXECUTE = 2
             if current_task.execute_count >= MAX_EXECUTE:
                 # Force-advance with a fallback message instead of re-running
                 logger.warning(
@@ -285,22 +285,26 @@ class SupervisorAgent:
     #  LLM judges                                                          #
     # ------------------------------------------------------------------ #
 
-    async def _answer_is_sufficient(self,intent: str, query: str, answer: str) -> bool:
-        prompt = ANSWER_SUFFICIENT_PROMPT.format(query=query,intent = intent,  answer=answer)
+    async def _answer_is_sufficient(self, intent: str, query: str, answer: str) -> bool:
+        prompt = ANSWER_SUFFICIENT_PROMPT.format(query=query, intent=intent, answer=answer)
         try:
-            #resp = await self.llm.ainvoke(
-            #    [{"role": "user", "content": prompt}],
-            #    config={"run_name": "answer_sufficient"}
-            #)
-            #data = json.loads(resp.content)
-
-            #print("Reason:", data.get("reason"))  # <-- this is what you want
-            return "YES"
-
+            resp = await self.llm.ainvoke(
+                [{"role": "user", "content": prompt}],
+                config={"run_name": "answer_sufficient"}
+            )
+            content = resp.content.strip()
+            # Handle markdown code blocks
+            if content.startswith("```"):
+                content = content.strip("`").strip()
+                if content.lower().startswith("json"):
+                    content = content[4:].strip()
+            data = json.loads(content)
+            logger.info(f"Answer sufficiency for '{intent}': {data.get('answer')} - {data.get('reason')}")
             return data.get("answer", "").upper() == "YES"
-
-        except Exception:
-            return False
+        except Exception as e:
+            logger.warning(f"Answer sufficiency check failed: {e}")
+            # Fail open to avoid infinite retry loops; log for observability.
+            return True
 
     async def _answer_implies_human_wait(self, answer: str) -> bool:
         prompt = """Analyse the customer service response below.
