@@ -33,7 +33,7 @@ class Config:
     PORT = 8001
 
     # Agent runtime timeout (seconds)
-    AGENT_TOTAL_TIMEOUT = float(os.getenv("AGENT_TOTAL_TIMEOUT", "15.0"))
+    AGENT_TOTAL_TIMEOUT = float(os.getenv("AGENT_TOTAL_TIMEOUT", "1000.0"))
 
     MYSQL_HOST = "localhost"
     MYSQL_PORT = 3306

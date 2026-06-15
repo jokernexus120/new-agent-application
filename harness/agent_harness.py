@@ -262,6 +262,15 @@ class AgentHarness:
                 token_tracker=token_tracker,
                 escalated=False,
             )
+            duration = time.perf_counter() - start
+
+            # Log cost summary
+            duration_seconds = round(duration, 1)
+            logger.info(
+                f"Chat cost summary for user={request.username} | user_input={request.message} | duration_seconds={duration_seconds} | summary={summary}",
+                extra={"username": request.username, "session_id": session_id}
+            )
+
             logger.info(
                 f"Agent stream complete for user={request.username} "
                 f"session={session_id} latency={latency_ms}ms "

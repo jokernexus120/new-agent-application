@@ -1,0 +1,112 @@
+# config/llm_config.yaml
+llm_profiles:
+  # 主对话模型：要求高质量、长上下文
+  chat:
+    primary:
+      provider: "dashscope"
+      model: "qwen-max"
+      base_url: "${ALIYUN_BASE_URL}"
+      api_key: "${ALIYUN_API_KEY}"
+      timeout: 30
+      max_retries: 2
+      temperature: 0
+    fallbacks:
+      - provider: "dashscope"
+        model: "qwen-plus"
+        timeout: 25
+        weight: 5
+      - provider: "dashscope"
+        model: "qwen-turbo"
+        timeout: 20
+        weight: 3
+      - provider: "openai"  # 备用方案
+        model: "gpt-3.5-turbo"
+        base_url: "https://api.openai.com/v1"
+        api_key: "${OPENAI_API_KEY}"
+        timeout: 30
+        weight: 2
+    cache:
+      enabled: true
+      ttl: 3600
+      similarity_threshold: 0.95
+    circuit_breaker:
+      threshold: 3
+      timeout: 60
+    degradation:
+      timeout_threshold: 25
+      simplified_response: true
+
+  # 信息提取模型：要求准确、结构化
+  extraction:
+    primary:
+      provider: "dashscope"
+      model: "qwen-plus"  # 用plus性价比高
+      base_url: "${ALIYUN_BASE_URL}"
+      api_key: "${ALIYUN_API_KEY}"
+      timeout: 20
+      max_retries: 3
+      temperature: 0
+    fallbacks:
+      - provider: "dashscope"
+        model: "qwen-turbo"
+        timeout: 15
+        weight: 8
+    cache:
+      enabled: false  # 提取任务一般不缓存
+    circuit_breaker:
+      threshold: 5
+      timeout: 30
+    degradation:
+      timeout_threshold: 20
+      simplified_response: false  # 提取失败就失败，不用简化
+
+  # 意图识别模型：要求快速、低延迟
+  intent:
+    primary:
+      provider: "dashscope"
+      model: "qwen-max"  # 最快最便宜
+      base_url: "${ALIYUN_BASE_URL}"
+      api_key: "${ALIYUN_API_KEY}"
+      timeout: 10
+      max_retries: 1
+      temperature: 0
+    fallbacks:
+      - provider: "local"  # 本地规则引擎
+        type: "regex"
+        timeout: 1
+        weight: 5
+    cache:
+      enabled: true
+      ttl: 7200  # 意图识别缓存2小时
+      similarity_threshold: 0.98
+    circuit_breaker:
+      threshold: 10  # 容忍度更高
+      timeout: 15
+    degradation:
+      timeout_threshold: 10
+      simplified_response: true
+      default_intent: "general_query"  # 降级时的默认意图
+
+  # 通用模型（其他场景）
+  common:
+    primary:
+      provider: "dashscope"
+      model: "qwen-turbo"
+      base_url: "${ALIYUN_BASE_URL}"
+      api_key: "${ALIYUN_API_KEY}"
+      timeout: 25
+      max_retries: 2
+      temperature: 0.3
+    fallbacks:
+      - provider: "dashscope"
+        model: "qwen-plus"
+        weight: 7
+    cache:
+      enabled: true
+      ttl: 1800
+    circuit_breaker:
+      threshold: 4
+      timeout: 45
+    degradation:
+      timeout_threshold: 25
+      simplified_response: true

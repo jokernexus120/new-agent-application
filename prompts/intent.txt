@@ -31,6 +31,7 @@ Rules:
 - sub_intents must contain at least one element (always include the primary intent).
 - List sub_intents in the order they should be answered (e.g. order status before return policy).
 - intent_descriptions must be the same length as sub_intents.
+- intent_descriptions must be STANDALONE queries for the CURRENT user message only. You may resolve pronouns (it, that, this) using history, but do NOT merge, append, or expand the query with topics from previous turns.
 - emotion_label MUST be one of the six values above — never output "anger", "rage", "joy", etc.
 - emotion_score is a float between 0.0 and 1.0.
 - escalate = true only when the user explicitly demands a human agent OR emotion_label is "frustrated" or "angry" or "urgent".

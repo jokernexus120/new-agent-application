@@ -25,15 +25,18 @@ from routers.agent.human_history_sync import HumanHistorySync
 from routers.intent_analyzer import IntentAnalyzer
 import chromadb
 from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_community.document_loaders.pdf import PyPDFLoader
 from langchain_community.embeddings import DashScopeEmbeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from config.llm_loader import llm_config_loader
+from gateway.scene_aware_gateway import SceneAwareGateway
 from tools.api_tools import call_order_api
 from utils.logger import configure_logging, get_trace_id
 from utils.redis_utils import RedisSessionManager
 from tools.api_tools import call_brands_api
 from tools.api_tools import call_categories_api
 from utils.logger import TraceIdMiddleware
+from utils.policy_retriever import PolicyRetriever
 
 from langchain_core.messages import BaseMessage
 
@@ -87,16 +90,37 @@ def trimmed_messages_hook(state):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        # Tool harness (must be initialized before any tool call)
+        # Tool harness
         tool_harness = init_tool_harness(default_timeout=3.0)
-        tool_harness.register("product", failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("brands", failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("categories", failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("order", failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("policy", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("product",          failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("brands",           failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("categories",       failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("order",            failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("policy",           failure_threshold=3, recovery_timeout=60.0)
         tool_harness.register("human_escalation", failure_threshold=3, recovery_timeout=60.0)
         set_service_info(version="1.0.0")
         logger.info("Tool harness initialized")
+
+        # 根据配置文件创建不同场景的LLM网关
+        chat_gateway = SceneAwareGateway(
+            scene_name="chat",
+            scene_config=llm_config_loader.get_profile("chat")
+        )
+
+        extraction_gateway = SceneAwareGateway(
+            scene_name="extraction",
+            scene_config=llm_config_loader.get_profile("extraction")
+        )
+
+        intent_gateway = SceneAwareGateway(
+            scene_name="intent",
+            scene_config=llm_config_loader.get_profile("intent")
+        )
+
+        common_gateway = SceneAwareGateway(
+            scene_name="common",
+            scene_config=llm_config_loader.get_profile("common")
+        )
 
         # Redis
         app.state.session_manager = RedisSessionManager(
@@ -117,86 +141,68 @@ async def lifespan(app: FastAPI):
         )
         logger.info("MySQL pool initialized")
 
-        # LLM
+        # LLM instances
         llm_chat = ChatOpenAI(
-            base_url=ALIYUN_BASE_URL,
-            api_key=AliYunKey,
-            model=ALIYUN_CHAT_MODEL,
-            temperature=0,
-            timeout=10,
-            max_retries=1,
+            base_url=ALIYUN_BASE_URL, api_key=AliYunKey,
+            model=ALIYUN_CHAT_MODEL, temperature=0, timeout=10, max_retries=1,
         )
-        # LLM
         llm_extraction = ChatOpenAI(
-            base_url=ALIYUN_BASE_URL,
-            api_key=AliYunKey,
-            model=ALIYUN_CHAT_MODEL,
-            temperature=0,
-            timeout=10,
-            max_retries=1,
+            base_url=ALIYUN_BASE_URL, api_key=AliYunKey,
+            model=ALIYUN_CHAT_MODEL, temperature=0, timeout=10, max_retries=1,
         )
-        # LLM
-        llm_common = ChatOpenAI(
-            base_url=ALIYUN_BASE_URL,
-            api_key=AliYunKey,
-            model=ALIYUN_CHAT_MODEL,
-            temperature=0,
-            timeout=10,
-            max_retries=1,
-        )
-        # A faster/cheaper model for intent analysis (can be same model)
         llm_intent = ChatOpenAI(
-            base_url=ALIYUN_BASE_URL,
-            api_key=AliYunKey,
-            model=ALIYUN_CHAT_MODEL,
-            temperature=0,
-            timeout=10,
-            max_retries=1,
+            base_url=ALIYUN_BASE_URL, api_key=AliYunKey,
+            model=ALIYUN_CHAT_MODEL, temperature=0, timeout=10, max_retries=1,
         )
         logger.info("LLM models initialized")
 
-        # Intent analyzer (shared singleton)
         app.state.intent_analyzer = IntentAnalyzer(llm_intent)
 
-        # 创建嵌入模型
+        # ── Embeddings ────────────────────────────────────────────────────
         embeddings = DashScopeEmbeddings(
-            model="text-embedding-v1",
+            model="text-embedding-v3",
             dashscope_api_key=AliYunKey
         )
 
+        # ── ChromaDB — connect only, never build ──────────────────────────
+        chroma_client = chromadb.PersistentClient(path=Config.CHROMA_PERSIST_DIR)
 
-
-        chroma_client = chromadb.PersistentClient(
-            path=Config.CHROMA_PERSIST_DIR)
-
-        collection_name = "product_policy_collection"
         existing_collections = [col.name for col in chroma_client.list_collections()]
-
-        if collection_name in existing_collections:
-            db = Chroma(
-                embedding_function=embeddings,
-                collection_name=collection_name,
-                client=chroma_client,
-            )
-        else:
-
-            docs = PyPDFLoader("./policy/Product_Policy_Terms_Privacy_Refund.pdf").load()
-
-            # Split into chunks
-            text_splitter = RecursiveCharacterTextSplitter(
-                chunk_size=500,  # characters per chunk
-                chunk_overlap=50,  # overlap between adjacent chunks
-                separators=["\n\n", "\n", "。", "；", "，", " ", ""],
-            )
-            doc_splits = text_splitter.split_documents(docs)
-            db = Chroma.from_documents(
-                embedding=embeddings,
-                collection_name=collection_name,
-                client=chroma_client,
-                documents=doc_splits
+        required = {"policy_child", "policy_parent"}
+        missing  = required - set(existing_collections)
+        if missing:
+            raise RuntimeError(
+                f"Missing Chroma collections: {missing}. "
+                f"Run 'python scripts/build_index.py' before starting the service."
             )
 
-        app.state.policy_retriever = db.as_retriever()
+        child_store = Chroma(
+            collection_name="policy_child",
+            embedding_function=embeddings,
+            client=chroma_client,
+        )
+        parent_store = Chroma(
+            collection_name="policy_parent",
+            embedding_function=embeddings,
+            client=chroma_client,
+        )
+
+        logger.info("Loading BM25 corpus from child collection...")
+        raw = child_store.get()
+        corpus_docs = [
+            Document(page_content=text, metadata=meta)
+            for text, meta in zip(raw["documents"], raw["metadatas"])
+        ]
+        logger.info(f"BM25 corpus ready: {len(corpus_docs)} child chunks")
+
+        app.state.policy_retriever = PolicyRetriever(
+            child_store=child_store,
+            parent_store=parent_store,
+            corpus_docs=corpus_docs,
+            k_children=20,
+            k_final=3,
+        )
+        logger.info("Policy retriever initialized")
 
         async with AsyncConnectionPool(
             conninfo=Config.DB_URI,
@@ -204,32 +210,33 @@ async def lifespan(app: FastAPI):
             max_size=Config.MAX_SIZE,
             kwargs={"autocommit": True, "prepare_threshold": 0},
         ) as pool:
-            # Short-term memory
             app.state.checkpointer = AsyncPostgresSaver(pool)
             await app.state.checkpointer.setup()
             logger.info("Checkpointer initialized")
 
-            # Long-term memory
             app.state.store = AsyncPostgresStore(pool)
             await app.state.store.setup()
             logger.info("Store initialized")
 
-            # build graph
-            app.state.agent_graph = create_customer_service_graph(llm_chat, llm_intent, app.state.checkpointer,
-                                                                  app.state.policy_retriever, app.state.session_manager)
+            app.state.agent_graph = create_customer_service_graph(
+                chat_gateway, intent_gateway,
+                app.state.checkpointer,
+                app.state.policy_retriever,
+                app.state.session_manager,
+            )
 
-            # Agent harness wraps the graph with timeout, guardrails and fallback
             app.state.agent_harness = AgentHarness(
                 app.state.agent_graph,
                 config={"total_timeout": Config.AGENT_TOTAL_TIMEOUT},
             )
             logger.info("Agent harness initialized")
 
-            app.state.history_sync = HumanHistorySync(app.state.checkpointer,llm_extraction, app.state.agent_graph)
-            logger.info("Routing orchestrator initialized — service ready")
+            app.state.history_sync = HumanHistorySync(
+                app.state.checkpointer, llm_extraction, app.state.agent_graph
+            )
+            logger.info("Service ready")
 
             yield
-
 
     except Exception as e:
         logger.error(f"Initialization failed: {e}")
@@ -243,7 +250,6 @@ async def lifespan(app: FastAPI):
         if 'pool' in locals():
             await pool.close()
         logger.info("Service shut down cleanly")
-
 
 # ── FastAPI app ────────────────────────────────────────────────────────────
 app = FastAPI(
