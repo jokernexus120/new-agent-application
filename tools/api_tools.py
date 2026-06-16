@@ -277,7 +277,7 @@ async def query_order(
 ) -> str:
     """Query order information. Use when a user asks about order status, tracking, returns, or refunds."""
     result = await call_order_api({"order_number": order_number, "order_status": order_status})
-    if result.status == ToolStatus.SUCCESS:
+    if result.status != ToolStatus.SERVICE_ERROR:
         data = result.data.get("data") or result.data
         if not data:
             return "No order information found."

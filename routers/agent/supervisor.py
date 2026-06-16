@@ -98,9 +98,9 @@ class SupervisorAgent:
             plan = None
         if plan and not plan.is_done:
 
-            specialist_result = self._last_content(state)
-
             current_task = plan.current_task  # capture before advance()
+
+            specialist_result = current_task.result
 
             # ── Guard: skip if execute_count already hit the limit ────────
             MAX_EXECUTE = 2
@@ -184,13 +184,15 @@ class SupervisorAgent:
 
         # Build execution plan from all detected sub-intents
         descriptions = intent_result.intent_descriptions or [""] * len(intent_result.sub_intents)
+        reasons = intent_result.reasons or [""] * len(intent_result.reasons)
         subtasks = [
             SubTask(
                 intent=intent,
                 agent=INTENT_TO_AGENT.get(intent, "common"),
                 description=desc,
+                reason = reason,
             )
-            for intent, desc in zip(intent_result.sub_intents, descriptions)
+            for intent, desc, reason in zip(intent_result.sub_intents, descriptions, reasons)
         ]
         plan = ExecutionPlan(sub_tasks=subtasks)
 
@@ -251,8 +253,8 @@ class SupervisorAgent:
                 user_input=user_input,
                 results=parts,
             )
-            resp = await self.llm.ainvoke([{"role": "user", "content": prompt}])
-            final = resp.content
+            # resp = await self.llm.ainvoke([{"role": "user", "content": prompt}])
+            final = parts
 
         new_state["messages"] = state["messages"] + [AIMessage(content=final)]
         new_state["final_answer"] = final

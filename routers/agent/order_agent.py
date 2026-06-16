@@ -58,6 +58,28 @@ class OrderAgent:
             "messages": injected_messages
         })
 
+        agent_response = result["messages"][-1].content
+
+        # ✅ 安全处理多种返回类型
+        if isinstance(result, dict):
+            agent_response = result["messages"][-1].content if "messages" in result else result.get("content", "")
+        elif hasattr(result, 'content'):
+            agent_response = result.content
+        else:
+            agent_response = str(result)
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = agent_response
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = agent_response
+
+        # ── Update execution_plan in state ────────────────────────────
+        if plan:
+            state = {**state, "execution_plan": plan.model_dump()}
+
         # Extract tool results and response
         return {
             **state,

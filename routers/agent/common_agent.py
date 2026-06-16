@@ -27,6 +27,7 @@ class CommonAgent:
 
         # ── Increment execute_count on the current subtask ────────────
         plan_data = state.get("execution_plan")
+        plan = None
         current_task = None
         if plan_data:
             plan = ExecutionPlan(**plan_data) if isinstance(plan_data, dict) else plan_data
@@ -55,6 +56,24 @@ class CommonAgent:
         result = await self.agent.ainvoke({
             "messages": injected_messages
         })
+
+        # Extract tool results and response
+        agent_response = None
+        # ✅ 安全处理多种返回类型
+        if isinstance(result, dict):
+            agent_response = result["messages"][-1].content if "messages" in result else result.get("content", "")
+        elif hasattr(result, 'content'):
+            agent_response = result.content
+        else:
+            agent_response = str(result)
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = agent_response
+
+        # ── Update execution_plan in state ────────────────────────────
+        if plan:
+            state = {**state, "execution_plan": plan.model_dump()}
 
         return {
             **state,

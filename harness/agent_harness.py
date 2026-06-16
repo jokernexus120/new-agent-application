@@ -5,7 +5,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional
-
+import traceback
 from langchain_core.messages import BaseMessage, HumanMessage
 
 from models.schemas import AgentResponse, ChatRequest, SSEEvent, error_event
@@ -72,7 +72,7 @@ class AgentHarness:
     ):
         self.agent_graph = agent_graph
         self.config = config or {}
-        self.total_timeout = float(self.config.get("total_timeout", 10.0))
+        self.total_timeout = float(self.config.get("total_timeout", 1000.0))
         self.input_guardrail = InputGuardrail(
             max_length=int(self.config.get("max_input_length", 4000))
         )
@@ -302,6 +302,11 @@ class AgentHarness:
             logger.error(
                 f"Agent stream failed for user={request.username} "
                 f"session={session_id}: {e}",
+                exc_info=True,
+            )
+            logger.error(
+                f"Agent stream failed for user={request.username} "
+                f"session={session_id}: {e}\n{traceback.format_exc()}",  # 添加完整堆栈
                 exc_info=True,
             )
             self._record_metrics(

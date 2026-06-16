@@ -13,6 +13,7 @@ class PolicyAgent:
         # ── Increment execute_count on the current subtask ────────────
         plan_data = state.get("execution_plan")
         current_task = None
+        plan = None
         if plan_data:
             plan = ExecutionPlan(**plan_data) if isinstance(plan_data, dict) else plan_data
             if not plan.is_done and plan.current_task:
@@ -36,6 +37,24 @@ class PolicyAgent:
             {"role": "system", "content": f"Answer based on this policy:\n{context}"},
             {"role": "user", "content": query}
         ])
+
+        # Extract tool results and response
+        agent_response = None
+        # ✅ 安全处理多种返回类型
+        if isinstance(response, dict):
+            agent_response = response["messages"][-1].content if "messages" in response else response.get("content", "")
+        elif hasattr(response, 'content'):
+            agent_response = response.content
+        else:
+            agent_response = str(response)
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = agent_response
+
+        # ── Update execution_plan in state ────────────────────────────
+        if plan:
+            state = {**state, "execution_plan": plan.model_dump()}
 
         new_state = {**state,
               "messages": state["messages"] + [AIMessage(content=response.content)],

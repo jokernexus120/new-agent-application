@@ -42,6 +42,7 @@ class IntentResult(BaseModel):
         "human_escalate",
         "common_talk",
     ]] = Field(default_factory=list)
+    reasons: List[str] = Field(default_factory=list)
     intent_descriptions: List[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -93,6 +94,7 @@ class SubTask(BaseModel):
     ]
     agent: Literal["product", "policy", "order", "escalation", "common"]
     description: str = ""          # what the user wants from this subtask
+    reason: str = ""          # what the reason for this  intent
     result: Optional[str] = None   # filled in after the agent runs
     execute_count: int = 0
 

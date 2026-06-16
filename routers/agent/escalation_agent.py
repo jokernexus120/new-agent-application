@@ -4,6 +4,7 @@ from models.AgentState import AgentState
 logger = logging.getLogger(__name__)
 from langchain_core.messages import HumanMessage, AIMessage
 from utils.prompt_loader import load_prompt
+from models.schemas import ExecutionPlan
 
 ESCALATION_SYSTEM_PROMPT = load_prompt("escalation")
 
@@ -16,6 +17,19 @@ class EscalationAgent:
 
 
     async def __call__(self, state:AgentState) -> AgentState:
+
+        # Increment execute_count on the current subtask before returning
+        plan_data = state.get("execution_plan")
+        plan = None
+        current_task = None
+        if plan_data:
+            plan = ExecutionPlan(**plan_data) if isinstance(plan_data, dict) else plan_data
+            if not plan.is_done and plan.current_task:
+                plan.current_task.execute_count += 1  # ← count the failed attempt
+                current_task = plan.current_task
+            state = {**state, "execution_plan": plan.model_dump()}
+
+
         username = state["username"]
         session_id = state["session_id"]
 
@@ -24,6 +38,14 @@ class EscalationAgent:
 
         # 2. Generate handoff message
         handoff = await self._generate_handoff_message(state)
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = handoff
+
+        # ── Update execution_plan in state ────────────────────────────
+        if plan:
+            state = {**state, "execution_plan": plan.model_dump()}
 
         return {
             **state,

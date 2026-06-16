@@ -60,7 +60,33 @@ class ProductAgent:
             else:
                 injected_messages.insert(0, msg)
 
+
+        # Extract tool results and response
         result = await self.agent.ainvoke({"messages": injected_messages})
+
+        # Extract tool results and response
+        agent_response = result["messages"][-1].content
+
+
+        # Extract tool results and response
+        agent_response = None
+        # ✅ 安全处理多种返回类型
+        if isinstance(result, dict):
+            agent_response = result["messages"][-1].content if "messages" in result else result.get("content", "")
+        elif hasattr(result, 'content'):
+            agent_response = result.content
+        else:
+            agent_response = str(result)
+
+        # ── Update current_task.result with agent response ────────────
+        if current_task:
+            current_task.result = agent_response
+
+        # ── Update execution_plan in state ────────────────────────────
+        if plan:
+            state = {**state, "execution_plan": plan.model_dump()}
+
+
 
         messages = result.get("messages", [])
 
@@ -71,12 +97,15 @@ class ProductAgent:
         )
 
         if not tool_calls_made:
+            content = "I need to look that up for you. Let me search our product category."
+        if current_task:
+            current_task.result = content
 
             # Agent responded without calling any tool — reject it
             return {
                 **state,
                 "messages": state["messages"] + [
-                    AIMessage(content="I need to look that up for you. Let me search our product category.")
+                    AIMessage(content=content)
                 ],
                 "current_agent": "supervisor"
             }

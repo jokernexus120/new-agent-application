@@ -5,6 +5,7 @@ Analyse the user message and return ONLY a JSON object matching this schema:
 {
   "intent": "<primary intent>",
   "sub_intents": ["<intent1>", "<intent2>", ...],
+  "reasons": ["<reasoning for sub_intent1>", "<reasoning for sub_intent2>", ...],
   "intent_descriptions": ["<what the user wants for intent1>", ...],
   "emotion_label": "<emotion>",
   "emotion_score": 0.0,
@@ -30,6 +31,7 @@ Valid emotion_label values (use exactly as written, no synonyms):
 Rules:
 - sub_intents must contain at least one element (always include the primary intent).
 - List sub_intents in the order they should be answered (e.g. order status before return policy).
+- List reasons field:Must be the same length as sub_intents. ach reasoning string must follow this exact template:"User says: "<exact user phrase or snippet>", keywords: "<key terms used to decide>", conclusion: intent = <sub_intent>." Example:"User says: \"can I return this?\", keywords: \"return\", conclusion: intent = policy_consult"
 - intent_descriptions must be the same length as sub_intents.
 - intent_descriptions must be STANDALONE queries for the CURRENT user message only. You may resolve pronouns (it, that, this) using history, but do NOT merge, append, or expand the query with topics from previous turns.
 - emotion_label MUST be one of the six values above — never output "anger", "rage", "joy", etc.
