@@ -1,4 +1,30 @@
 import sys
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+# ============================================================
+# ⚠️ 必须在所有其他导入之前设置这些环境变量
+# 包括 FlagEmbedding、transformers、huggingface_hub 等
+# ============================================================
+import os
+import sys
+
+# 强制离线模式 - 阻止任何 HuggingFace 网络请求
+os.environ['HF_HUB_OFFLINE'] = '1'
+os.environ['TRANSFORMERS_OFFLINE'] = '1'
+
+# 使用镜像源（如果网络不好）
+os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
+
+# 禁用遥测和警告
+os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+
+print("=" * 60)
+print(f"✅ HF_HUB_OFFLINE: {os.environ.get('HF_HUB_OFFLINE')}")
+print(f"✅ TRANSFORMERS_OFFLINE: {os.environ.get('TRANSFORMERS_OFFLINE')}")
+print(f"✅ HF_ENDPOINT: {os.environ.get('HF_ENDPOINT')}")
+print("=" * 60)
 import asyncio
 import logging
 import json
