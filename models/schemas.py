@@ -17,6 +17,7 @@ class AgentResponse(BaseModel):
     escalated: bool
     answer: str
     tool_data: Optional[Dict[str, Any]] = None
+    sources: Optional[List[Dict[str, Any]]] = None
     is_show: bool
     is_sync: bool
 
@@ -181,6 +182,7 @@ def done_event(
     escalated: bool,
     is_show: bool = True,
     is_sync: bool = True,
+    sources: Optional[List[Dict[str, Any]]] = None,
 ) -> SSEEvent:
     return SSEEvent(event="done", data={
         "answer": answer,
@@ -192,6 +194,7 @@ def done_event(
         "escalated": escalated,
         "is_show": is_show,
         "is_sync": is_sync,
+        "sources": sources,
     })
 
 def error_event(message: str) -> SSEEvent:

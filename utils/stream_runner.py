@@ -104,6 +104,7 @@ async def run_agent_streaming(
             )
 
         full_answer = final_state.get("final_answer") or "".join(collected_tokens)
+        sources = final_state.get("tool_results", {}).get("policy_sources")
 
         yield done_event(
             answer=full_answer,
@@ -115,6 +116,7 @@ async def run_agent_streaming(
             escalated=final_state.get("escalate", False),
             is_show=True,
             is_sync=True,
+            sources=sources,
         )
     else:
         yield done_event(

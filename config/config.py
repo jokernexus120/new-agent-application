@@ -42,6 +42,7 @@ class Config:
     MYSQL_DB = "MyFirstDatabase"
 
     CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "./chroma_db")
+    BM25_INDEX_PATH = os.getenv("BM25_INDEX_PATH", os.path.join(CHROMA_PERSIST_DIR, "bm25_index.pkl"))
 
     JAVA_API_BASE = "http://localhost:8080/api"  # replace with Config.JAVA_API_BASE
     JAVA_API_TOKEN = "Bearer <your-token>"  # replace with Config.JAVA_API_TOKEN

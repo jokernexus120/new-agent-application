@@ -25,6 +25,10 @@ from langchain_community.document_loaders.pdf import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_classic.text_splitter import RecursiveCharacterTextSplitter
 import tiktoken
+import pickle
+from rank_bm25 import BM25Okapi
+
+from config.config import Config
 
 # ── Config ──────────────────────────────────────────────────────────────────
 ALIYUN_API_KEY     = os.getenv("ALIYUN_API_KEY")
@@ -33,6 +37,7 @@ DEFAULT_PDF_PATH   = "/Users/clarknexus/Desktop/E/Mine/PythonCode/new-agent-appl
 CHILD_COLLECTION   = "policy_child"
 PARENT_COLLECTION  = "policy_parent"
 BATCH_SIZE         = 50
+BM25_INDEX_PATH    = Config.BM25_INDEX_PATH
 
 
 # ── Chunker ──────────────────────────────────────────────────────────────────
@@ -217,6 +222,7 @@ def build_index(pdf_path: str):
     # ── Stream and index page by page ────────────────────────────────
     BATCH_SIZE = 50   # embed 50 chunks at a time, not the whole doc
     parent_batch, child_batch = [], []
+    all_child_docs: List[Document] = []
     total_parents, total_children = 0, 0
 
     for page in chunker.stream_pages(pdf_path):
@@ -224,6 +230,7 @@ def build_index(pdf_path: str):
 
         parent_batch.extend(parents)
         child_batch.extend(children)
+        all_child_docs.extend(children)
 
         # Write in batches to avoid OOM on embedding API
         if len(child_batch) >= BATCH_SIZE:
@@ -240,6 +247,15 @@ def build_index(pdf_path: str):
         parent_store.add_documents(parent_batch)
         total_parents  += len(parent_batch)
         total_children += len(child_batch)
+
+    # ── Persist BM25 index ───────────────────────────────────────────
+    print(f"Building BM25 index on {len(all_child_docs)} child chunks...")
+    tokenized = [doc.page_content.lower().split() for doc in all_child_docs]
+    bm25 = BM25Okapi(tokenized)
+    os.makedirs(os.path.dirname(BM25_INDEX_PATH) or ".", exist_ok=True)
+    with open(BM25_INDEX_PATH, "wb") as f:
+        pickle.dump({"bm25": bm25, "corpus_docs": all_child_docs}, f)
+    print(f"BM25 index saved to {BM25_INDEX_PATH}")
 
     print(f"Done. {total_parents} parent chunks, {total_children} child chunks indexed.")
 

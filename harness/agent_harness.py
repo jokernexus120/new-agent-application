@@ -149,6 +149,7 @@ class AgentHarness:
                 )
 
             latency_ms = int((time.perf_counter() - start) * 1000)
+            sources = final_state.get("tool_results", {}).get("policy_sources")
             response = AgentResponse(
                 session_id=session_id,
                 username=request.username,
@@ -157,6 +158,7 @@ class AgentHarness:
                 emotion_score=final_state.get("emotion_score", 0.0),
                 escalated=final_state.get("escalate", False),
                 answer=answer,
+                sources=sources,
                 is_show=True,
                 is_sync=True,
             )

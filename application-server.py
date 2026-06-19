@@ -213,22 +213,31 @@ async def lifespan(app: FastAPI):
             client=chroma_client,
         )
 
-        logger.info("Loading BM25 corpus from child collection...")
-        raw = child_store.get()
-        corpus_docs = [
-            Document(page_content=text, metadata=meta)
-            for text, meta in zip(raw["documents"], raw["metadatas"])
-        ]
-        logger.info(f"BM25 corpus ready: {len(corpus_docs)} child chunks")
-
-        app.state.policy_retriever = PolicyRetriever(
-            child_store=child_store,
-            parent_store=parent_store,
-            corpus_docs=corpus_docs,
-            k_children=20,
-            k_final=3,
-        )
-        logger.info("Policy retriever initialized")
+        logger.info("Loading BM25 index...")
+        if os.path.exists(Config.BM25_INDEX_PATH):
+            app.state.policy_retriever = PolicyRetriever.from_persisted(
+                child_store=child_store,
+                parent_store=parent_store,
+                bm25_path=Config.BM25_INDEX_PATH,
+                k_children=20,
+                k_final=3,
+            )
+            logger.info(f"BM25 loaded from {Config.BM25_INDEX_PATH}")
+        else:
+            logger.warning("BM25 index not found, building from Chroma...")
+            raw = child_store.get()
+            corpus_docs = [
+                Document(page_content=text, metadata=meta)
+                for text, meta in zip(raw["documents"], raw["metadatas"])
+            ]
+            app.state.policy_retriever = PolicyRetriever(
+                child_store=child_store,
+                parent_store=parent_store,
+                corpus_docs=corpus_docs,
+                k_children=20,
+                k_final=3,
+            )
+            logger.info(f"BM25 corpus ready: {len(corpus_docs)} child chunks")
 
         async with AsyncConnectionPool(
             conninfo=Config.DB_URI,

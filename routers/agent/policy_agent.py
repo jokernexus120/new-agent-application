@@ -2,14 +2,14 @@ from models.AgentState import AgentState
 from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 from models.schemas import ExecutionPlan
+
+
 class PolicyAgent:
-    def __init__(self, llm: ChatOpenAI,retriever):
+    def __init__(self, llm: ChatOpenAI, retriever):
         self.llm = llm
         self.retriever = retriever
 
-
-    async def __call__(self,state :AgentState) -> AgentState:
-
+    async def __call__(self, state: AgentState) -> AgentState:
         # ── Increment execute_count on the current subtask ────────────
         plan_data = state.get("execution_plan")
         current_task = None
@@ -28,19 +28,29 @@ class PolicyAgent:
             last_msg = state["messages"][-1]
             query = last_msg["content"] if isinstance(last_msg, dict) else last_msg.content
 
-        # Pass the string query to the retriever
-        docs = self.retriever.invoke(query)
+        # Pass the string query to the retriever (async)
+        result = await self.retriever.ainvoke(query)
+        docs = result.documents
 
-        context = "\n\n".join([doc.page_content for doc in docs])
+        # Build context with citation markers
+        context_parts = []
+        for i, doc in enumerate(docs, start=1):
+            context_parts.append(f"[{i}] {doc.page_content}")
+        context = "\n\n".join(context_parts)
+
+        system_prompt = (
+            "Answer based on the following policy documents. "
+            "Cite the relevant source numbers [1], [2], etc. in your answer.\n\n"
+            f"{context}"
+        )
 
         response = await self.llm.ainvoke([
-            {"role": "system", "content": f"Answer based on this policy:\n{context}"},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": query}
         ])
 
         # Extract tool results and response
         agent_response = None
-        # ✅ 安全处理多种返回类型
         if isinstance(response, dict):
             agent_response = response["messages"][-1].content if "messages" in response else response.get("content", "")
         elif hasattr(response, 'content'):
@@ -56,10 +66,14 @@ class PolicyAgent:
         if plan:
             state = {**state, "execution_plan": plan.model_dump()}
 
-        new_state = {**state,
-              "messages": state["messages"] + [AIMessage(content=response.content)],
-              "tool_results": {"policies": [d.page_content for d in docs]},
-               "current_agent": "supervisor"
-                     }
+        new_state = {
+            **state,
+            "messages": state["messages"] + [AIMessage(content=agent_response)],
+            "tool_results": {
+                "policies": [d.page_content for d in docs],
+                "policy_sources": result.sources,
+            },
+            "current_agent": "supervisor"
+        }
 
         return new_state
