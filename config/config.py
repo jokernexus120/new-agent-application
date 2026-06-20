@@ -41,8 +41,13 @@ class Config:
     MYSQL_PASSWORD = "root"
     MYSQL_DB = "MyFirstDatabase"
 
-    CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "./chroma_db")
+    CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "")
     BM25_INDEX_PATH = os.getenv("BM25_INDEX_PATH", os.path.join(CHROMA_PERSIST_DIR, "bm25_index.pkl"))
 
     JAVA_API_BASE = "http://localhost:8080/api"  # replace with Config.JAVA_API_BASE
     JAVA_API_TOKEN = "Bearer <your-token>"  # replace with Config.JAVA_API_TOKEN
+
+    MINERU_TOKEN = os.getenv("MINERU_TOKEN", "")
+
+    DEFAULT_PDF_PATH = os.getenv("DEFAULT_PDF_PATH", "")
+    DEFAULT_MINERU_JSON = os.getenv("DEFAULT_MINERU_JSON", "")

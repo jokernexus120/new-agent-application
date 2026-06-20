@@ -62,8 +62,7 @@ from utils.redis_utils import RedisSessionManager
 from tools.api_tools import call_brands_api
 from tools.api_tools import call_categories_api
 from utils.logger import TraceIdMiddleware
-from utils.policy_retriever import PolicyRetriever
-
+from utils.policy_new_retriever import PolicyNewRetriever
 from langchain_core.messages import BaseMessage
 
 import os
@@ -113,16 +112,17 @@ def trimmed_messages_hook(state):
     return {"llm_input_messages": trimmed}
 
 # ── Lifespan ───────────────────────────────────────────────────────────────
+# ── Lifespan ───────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         # Tool harness
         tool_harness = init_tool_harness(default_timeout=3.0)
-        tool_harness.register("product",          failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("brands",           failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("categories",       failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("order",            failure_threshold=3, recovery_timeout=60.0)
-        tool_harness.register("policy",           failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("product", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("brands", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("categories", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("order", failure_threshold=3, recovery_timeout=60.0)
+        tool_harness.register("policy", failure_threshold=3, recovery_timeout=60.0)
         tool_harness.register("human_escalation", failure_threshold=3, recovery_timeout=60.0)
         set_service_info(version="1.0.0")
         logger.info("Tool harness initialized")
@@ -154,7 +154,7 @@ async def lifespan(app: FastAPI):
         )
         logger.info("Redis initialized")
 
-        # MySQL
+        # MySQL (使用aiomysql)
         app.state.mysql_pool = await aiomysql.create_pool(
             host=Config.MYSQL_HOST,
             port=Config.MYSQL_PORT,
@@ -166,6 +166,22 @@ async def lifespan(app: FastAPI):
             autocommit=True,
         )
         logger.info("MySQL pool initialized")
+
+        # ★★★ 新增：创建SQLAlchemy引擎和Session（用于Retriever） ★★★
+        # 注意：这里使用同步引擎，因为PolicyRetriever是同步的
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        mysql_engine = create_engine(
+            f"mysql+pymysql://{Config.MYSQL_USER}:{Config.MYSQL_PASSWORD}@"
+            f"{Config.MYSQL_HOST}:{Config.MYSQL_PORT}/{Config.MYSQL_DB}?charset=utf8mb4",
+            pool_size=5,
+            max_overflow=10,
+            pool_pre_ping=True,  # ★★★ 连接健康检查 ★★★
+            pool_recycle=3600,  # ★★★ 1小时回收连接 ★★★
+        )
+        Session = sessionmaker(bind=mysql_engine)
+        logger.info("SQLAlchemy engine for retriever initialized")
 
         # LLM instances
         llm_chat = ChatOpenAI(
@@ -187,7 +203,7 @@ async def lifespan(app: FastAPI):
         # ── Embeddings ────────────────────────────────────────────────────
         embeddings = DashScopeEmbeddings(
             model="text-embedding-v3",
-            dashscope_api_key=AliYunKey
+            dashscope_api_key=AliYunKey,
         )
 
         # ── ChromaDB — connect only, never build ──────────────────────────
@@ -195,7 +211,7 @@ async def lifespan(app: FastAPI):
 
         existing_collections = [col.name for col in chroma_client.list_collections()]
         required = {"policy_child", "policy_parent"}
-        missing  = required - set(existing_collections)
+        missing = required - set(existing_collections)
         if missing:
             raise RuntimeError(
                 f"Missing Chroma collections: {missing}. "
@@ -213,37 +229,59 @@ async def lifespan(app: FastAPI):
             client=chroma_client,
         )
 
-        logger.info("Loading BM25 index...")
+        """Print collection info after build."""
+
+        # ── ★★★ Policy Retriever 初始化（增强版） ★★★ ──────────────────
+        logger.info("Loading Policy Retriever with MySQL support...")
+
+        # 加载BM25索引
         if os.path.exists(Config.BM25_INDEX_PATH):
-            app.state.policy_retriever = PolicyRetriever.from_persisted(
+            # ★★★ 使用增强版的from_persisted方法 ★★★
+            app.state.policy_retriever = PolicyNewRetriever.from_persisted(
                 child_store=child_store,
                 parent_store=parent_store,
                 bm25_path=Config.BM25_INDEX_PATH,
+                mysql_engine=mysql_engine,  # ★★★ 传入MySQL引擎 ★★★
+                Session=Session,  # ★★★ 传入Session类 ★★★
                 k_children=20,
                 k_final=3,
+                use_reranker=True,  # ★★★ 启用Reranker ★★★
+                enable_health_check=True,  # ★★★ 启用健康检查 ★★★
             )
-            logger.info(f"BM25 loaded from {Config.BM25_INDEX_PATH}")
+            logger.info(f"✅ Policy Retriever loaded from BM25: {Config.BM25_INDEX_PATH}")
         else:
+            # ★★★ 降级：从Chroma构建BM25 ★★★
             logger.warning("BM25 index not found, building from Chroma...")
             raw = child_store.get()
             corpus_docs = [
                 Document(page_content=text, metadata=meta)
                 for text, meta in zip(raw["documents"], raw["metadatas"])
             ]
-            app.state.policy_retriever = PolicyRetriever(
+
+            # 使用新的 retriever
+            app.state.policy_retriever = PolicyNewRetriever(
                 child_store=child_store,
                 parent_store=parent_store,
                 corpus_docs=corpus_docs,
+                mysql_engine=mysql_engine,  # ★★★ 传入MySQL引擎 ★★★
+                Session=Session,  # ★★★ 传入Session类 ★★★
                 k_children=20,
                 k_final=3,
+                use_reranker=True,
+                enable_health_check=True,
             )
-            logger.info(f"BM25 corpus ready: {len(corpus_docs)} child chunks")
+            logger.info(f"✅ Policy Retriever built from Chroma: {len(corpus_docs)} child chunks")
 
+        # ★★★ 可选：记录检索器状态 ★★★
+        retriever_stats = app.state.policy_retriever.get_stats()
+        logger.info(f"Retriever stats: {retriever_stats}")
+
+        # ── Checkpointer & Store (PostgreSQL) ────────────────────────────
         async with AsyncConnectionPool(
-            conninfo=Config.DB_URI,
-            min_size=Config.MIN_SIZE,
-            max_size=Config.MAX_SIZE,
-            kwargs={"autocommit": True, "prepare_threshold": 0},
+                conninfo=Config.DB_URI,
+                min_size=Config.MIN_SIZE,
+                max_size=Config.MAX_SIZE,
+                kwargs={"autocommit": True, "prepare_threshold": 0},
         ) as pool:
             app.state.checkpointer = AsyncPostgresSaver(pool)
             await app.state.checkpointer.setup()
@@ -253,10 +291,12 @@ async def lifespan(app: FastAPI):
             await app.state.store.setup()
             logger.info("Store initialized")
 
+            # ── Agent Graph ───────────────────────────────────────────────
             app.state.agent_graph = create_customer_service_graph(
-                chat_gateway, intent_gateway,
+                chat_gateway,
+                intent_gateway,
                 app.state.checkpointer,
-                app.state.policy_retriever,
+                app.state.policy_retriever,  # ★★★ 现在支持MySQL的retriever ★★★
                 app.state.session_manager,
             )
 
@@ -267,7 +307,9 @@ async def lifespan(app: FastAPI):
             logger.info("Agent harness initialized")
 
             app.state.history_sync = HumanHistorySync(
-                app.state.checkpointer, llm_extraction, app.state.agent_graph
+                app.state.checkpointer,
+                llm_extraction,
+                app.state.agent_graph
             )
             logger.info("Service ready")
 
@@ -278,12 +320,25 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(f"Service init failed: {e}")
 
     finally:
-        app.state.mysql_pool.close()
-        await app.state.mysql_pool.wait_closed()
-        logger.info("MySQL pool closed")
-        await app.state.session_manager.close()
+        # ★★★ 清理资源 ★★★
+        if hasattr(app.state, 'mysql_pool'):
+            app.state.mysql_pool.close()
+            await app.state.mysql_pool.wait_closed()
+            logger.info("MySQL pool (aiomysql) closed")
+
+        # ★★★ 关闭SQLAlchemy引擎 ★★★
+        if 'mysql_engine' in locals():
+            mysql_engine.dispose()
+            logger.info("SQLAlchemy engine disposed")
+
+        if hasattr(app.state, 'session_manager'):
+            await app.state.session_manager.close()
+            logger.info("Session manager closed")
+
         if 'pool' in locals():
             await pool.close()
+            logger.info("PostgreSQL pool closed")
+
         logger.info("Service shut down cleanly")
 
 # ── FastAPI app ────────────────────────────────────────────────────────────
